@@ -12,10 +12,17 @@ async function request(path, options = {}) {
   }
 
   const text = await response.text()
-  const data = text ? JSON.parse(text) : null
+  let data = null
+  if (text) {
+    try {
+      data = JSON.parse(text)
+    } catch {
+      data = null
+    }
+  }
 
   if (!response.ok) {
-    throw new Error(data?.message || response.statusText)
+    throw new Error(data?.message || response.statusText || 'Ошибка запроса')
   }
 
   return data
