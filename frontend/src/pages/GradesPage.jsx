@@ -1,9 +1,16 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import AddIcon from '@mui/icons-material/Add'
+import DeleteIcon from '@mui/icons-material/Delete'
+import EditIcon from '@mui/icons-material/Edit'
+import Paper from '@mui/material/Paper'
+import Stack from '@mui/material/Stack'
+import Typography from '@mui/material/Typography'
+import { DataGrid, GridActionsCellItem } from '@mui/x-data-grid'
 import { useDispatch, useSelector } from 'react-redux'
 import Button from '../components/Button'
+import ConfirmDialog from '../components/ConfirmDialog'
 import ErrorMessage from '../components/ErrorMessage'
-import Field from '../components/Field'
-import Select from '../components/Select'
+import GradeFormDialog from '../components/GradeFormDialog'
 import Spinner from '../components/Spinner'
 import { createGrade, deleteGrade, fetchGrades, updateGrade } from '../store/gradesSlice'
 import {
@@ -12,8 +19,6 @@ import {
   selectGradesActionError,
   selectGradesError,
   selectGradesStatus,
-  selectIsLoading,
-  selectSelectedGrade,
   selectStudentOptions,
   selectStudentsError,
   selectStudentsStatus,
@@ -23,18 +28,22 @@ import {
 } from '../store/selectors'
 import { fetchStudents } from '../store/studentsSlice'
 import { fetchSubjects } from '../store/subjectsSlice'
+import { gridLocaleText } from '../gridLocale'
+import { hasErrors, validateGradeForm } from '../validation'
 
-const GRADE_OPTIONS = [1, 2, 3, 4, 5].map((value) => ({
-  value: String(value),
-  label: String(value),
-}))
+function todayLocal() {
+  const now = new Date()
+  const month = String(now.getMonth() + 1).padStart(2, '0')
+  const day = String(now.getDate()).padStart(2, '0')
+  return `${now.getFullYear()}-${month}-${day}`
+}
 
 function emptyForm() {
   return {
     studentId: '',
     subjectId: '',
     value: '5',
-    gradeDate: new Date().toISOString().slice(0, 10),
+    gradeDate: todayLocal(),
     comment: '',
   }
 }
@@ -62,14 +71,12 @@ export default function GradesPage() {
   const studentOptions = useSelector(selectStudentOptions)
   const subjectOptions = useSelector(selectSubjectOptions)
   const deletingId = useSelector(selectDeletingId)
-  const isLoading = useSelector(selectIsLoading)
-  const [selectedId, setSelectedId] = useState(null)
   const [form, setForm] = useState(emptyForm)
-  const selectedGrade = useSelector((state) => selectSelectedGrade(state, selectedId))
-
-  const studentId = form.studentId || studentOptions[0]?.value || ''
-  const subjectId = form.subjectId || subjectOptions[0]?.value || ''
-  const deletePending = deletingId != null
+  const [formErrors, setFormErrors] = useState({})
+  const [dialogMode, setDialogMode] = useState(null)
+  const [editingId, setEditingId] = useState(null)
+  const [pendingDelete, setPendingDelete] = useState(null)
+  const [saving, setSaving] = useState(false)
 
   useEffect(() => {
     if (gradesStatus === 'idle') {
@@ -86,10 +93,26 @@ export default function GradesPage() {
   function changeField(event) {
     const { name, value } = event.target
     setForm((current) => ({ ...current, [name]: value }))
+    setFormErrors((current) => {
+      if (!current[name]) {
+        return current
+      }
+      const next = { ...current }
+      delete next[name]
+      return next
+    })
   }
 
-  function selectRow(grade) {
-    setSelectedId(grade.id)
+  function openCreate() {
+    setDialogMode('create')
+    setEditingId(null)
+    setForm(emptyForm())
+    setFormErrors({})
+  }
+
+  function openEdit(grade) {
+    setDialogMode('edit')
+    setEditingId(grade.id)
     setForm({
       studentId: String(grade.studentId),
       subjectId: String(grade.subjectId),
@@ -97,97 +120,119 @@ export default function GradesPage() {
       gradeDate: grade.gradeDate,
       comment: grade.comment || '',
     })
+    setFormErrors({})
   }
 
-  async function onAdd() {
-    const action = await dispatch(createGrade(toPayload({
-      ...form,
-      studentId,
-      subjectId,
-    })))
-    if (createGrade.fulfilled.match(action)) {
-      setSelectedId(action.payload.id)
-    }
-  }
-
-  function onUpdate() {
-    if (selectedId == null) {
+  function closeForm() {
+    if (saving) {
       return
     }
-    dispatch(updateGrade({
-      id: selectedId,
-      body: toPayload({ ...form, studentId, subjectId }),
-    }))
+    setDialogMode(null)
+    setEditingId(null)
+    setFormErrors({})
   }
 
-  async function onDelete() {
-    if (selectedId == null) {
+  async function onSave() {
+    const nextErrors = validateGradeForm(form)
+    setFormErrors(nextErrors)
+    if (hasErrors(nextErrors)) {
       return
     }
-    const action = await dispatch(deleteGrade(selectedId))
+    setSaving(true)
+    const payload = toPayload(form)
+    const action = dialogMode === 'edit'
+      ? await dispatch(updateGrade({ id: editingId, body: payload }))
+      : await dispatch(createGrade(payload))
+    setSaving(false)
+    if (createGrade.fulfilled.match(action) || updateGrade.fulfilled.match(action)) {
+      setDialogMode(null)
+      setEditingId(null)
+    }
+  }
+
+  async function onConfirmDelete() {
+    if (pendingDelete == null) {
+      return
+    }
+    const action = await dispatch(deleteGrade(pendingDelete.id))
     if (deleteGrade.fulfilled.match(action)) {
-      setSelectedId(null)
-      setForm(emptyForm())
+      setPendingDelete(null)
     }
   }
 
-  function onShowAll() {
-    setSelectedId(null)
-    dispatch(fetchGrades())
-  }
+  const columns = useMemo(() => [
+    { field: 'studentFullName', headerName: 'Ученик', flex: 1.2, minWidth: 160 },
+    { field: 'subjectName', headerName: 'Предмет', flex: 1, minWidth: 130 },
+    { field: 'teacherFullName', headerName: 'Учитель', flex: 1, minWidth: 140 },
+    { field: 'value', headerName: 'Оценка', width: 100 },
+    { field: 'gradeDate', headerName: 'Дата', width: 130 },
+    { field: 'comment', headerName: 'Комментарий', flex: 1.2, minWidth: 160 },
+    {
+      field: 'actions',
+      type: 'actions',
+      headerName: 'Действия',
+      width: 110,
+      getActions: ({ row }) => [
+        <GridActionsCellItem
+          key="edit"
+          icon={<EditIcon />}
+          label="Изменить"
+          onClick={() => openEdit(row)}
+        />,
+        <GridActionsCellItem
+          key="delete"
+          icon={<DeleteIcon />}
+          label="Удалить"
+          onClick={() => setPendingDelete(row)}
+        />,
+      ],
+    },
+  ], [])
 
-  let gradesBody
+  let body
   if (gradesStatus === 'failed') {
-    gradesBody = <ErrorMessage message={gradesError || 'Не удалось загрузить отметки'} />
+    body = <ErrorMessage message={gradesError || 'Не удалось загрузить отметки'} />
   } else if (gradesStatus === 'succeeded') {
-    gradesBody = (
-      <>
-        <ErrorMessage message={actionError} />
-        <table className="selectable">
-        <thead>
-          <tr>
-            <th>Ученик</th>
-            <th>Предмет</th>
-            <th>Учитель</th>
-            <th>Оценка</th>
-            <th>Дата</th>
-            <th>Комментарий</th>
-          </tr>
-        </thead>
-        <tbody>
-          {grades.length === 0 ? (
-            <tr>
-              <td colSpan={6}>Нет отметок</td>
-            </tr>
-          ) : grades.map((grade) => (
-            <tr
-              key={grade.id}
-              className={selectedGrade?.id === grade.id ? 'selected' : undefined}
-              onClick={() => selectRow(grade)}
-            >
-              <td>{grade.studentFullName}</td>
-              <td>{grade.subjectName}</td>
-              <td>{grade.teacherFullName}</td>
-              <td>{grade.value}</td>
-              <td>{grade.gradeDate}</td>
-              <td>{grade.comment || ''}</td>
-            </tr>
-          ))}
-        </tbody>
-        </table>
-      </>
+    body = (
+      <Paper elevation={0} sx={{ border: '1px solid rgba(31, 78, 121, 0.12)' }}>
+        <DataGrid
+          rows={grades}
+          columns={columns}
+          localeText={gridLocaleText}
+          autoHeight
+          disableRowSelectionOnClick
+          pageSizeOptions={[5, 10, 25]}
+          initialState={{ pagination: { paginationModel: { pageSize: 10, page: 0 } } }}
+          onRowClick={(params) => openEdit(params.row)}
+          sx={{ cursor: 'pointer' }}
+        />
+      </Paper>
     )
   } else {
-    gradesBody = (
-      <div className="spinner-wrap">
-        <Spinner size="page" />
-      </div>
-    )
+    body = <Spinner size="page" />
   }
 
   return (
     <>
-      <h1>Журнал оценок</h1>
+      <Stack
+        direction={{ xs: 'column', sm: 'row' }}
+        spacing={2}
+        sx={{ mb: 2, alignItems: { sm: 'center' }, justifyContent: 'space-between' }}
+      >
+        <Typography variant="h1">Журнал оценок</Typography>
+        <Stack direction="row" spacing={1}>
+          <Button startIcon={<AddIcon />} onClick={openCreate} disabled={gradesStatus !== 'succeeded'}>
+            Добавить
+          </Button>
+          <Button
+            variant="outlined"
+            onClick={() => dispatch(fetchGrades())}
+            disabled={gradesStatus === 'loading'}
+          >
+            Обновить
+          </Button>
+        </Stack>
+      </Stack>
 
       {gradesStatus === 'succeeded' && studentsStatus === 'failed' ? (
         <ErrorMessage message={studentsError || 'Не удалось загрузить учеников'} />
@@ -195,66 +240,38 @@ export default function GradesPage() {
       {gradesStatus === 'succeeded' && subjectsStatus === 'failed' ? (
         <ErrorMessage message={subjectsError || 'Не удалось загрузить предметы'} />
       ) : null}
+      {gradesStatus === 'succeeded' ? <ErrorMessage message={actionError} /> : null}
 
-      <form className="form" onSubmit={(event) => event.preventDefault()}>
-        <Select
-          label="Ученик"
-          name="studentId"
-          value={studentId}
-          onChange={changeField}
-          options={studentOptions}
-        />
-        <Select
-          label="Предмет"
-          name="subjectId"
-          value={subjectId}
-          onChange={changeField}
-          options={subjectOptions}
-        />
-        <Select
-          label="Оценка"
-          name="value"
-          value={form.value}
-          onChange={changeField}
-          options={GRADE_OPTIONS}
-        />
-        <Field
-          label="Дата"
-          name="gradeDate"
-          type="date"
-          value={form.gradeDate}
-          onChange={changeField}
-        />
-        <Field
-          className="comment"
-          label="Комментарий"
-          name="comment"
-          value={form.comment}
-          onChange={changeField}
-        />
-        <div className="actions">
-          <Button
-            onClick={onAdd}
-            disabled={isLoading || deletePending || !studentId || !subjectId || !form.gradeDate}
-          >
-            Добавить
-          </Button>
-          <Button
-            onClick={onUpdate}
-            disabled={isLoading || deletePending || selectedId == null}
-          >
-            Обновить
-          </Button>
-          <Button onClick={onDelete} disabled={isLoading || selectedId == null} loading={deletePending}>
-            Удалить
-          </Button>
-          <Button onClick={onShowAll} disabled={gradesStatus === 'loading' || deletePending}>
-            Все отметки
-          </Button>
-        </div>
-      </form>
+      {body}
 
-      {gradesBody}
+      <GradeFormDialog
+        open={dialogMode != null}
+        title={dialogMode === 'edit' ? 'Изменить отметку' : 'Новая отметка'}
+        form={form}
+        errors={formErrors}
+        actionError={dialogMode ? actionError : null}
+        studentOptions={studentOptions}
+        subjectOptions={subjectOptions}
+        saving={saving}
+        onChange={changeField}
+        onClose={closeForm}
+        onSubmit={onSave}
+      />
+
+      <ConfirmDialog
+        open={pendingDelete != null}
+        title="Удалить отметку?"
+        text={pendingDelete
+          ? `${pendingDelete.studentFullName}: ${pendingDelete.subjectName}, оценка ${pendingDelete.value}`
+          : ''}
+        loading={deletingId != null}
+        onClose={() => {
+          if (deletingId == null) {
+            setPendingDelete(null)
+          }
+        }}
+        onConfirm={onConfirmDelete}
+      />
     </>
   )
 }

@@ -1,18 +1,16 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import Box from '@mui/material/Box'
+import Paper from '@mui/material/Paper'
+import Stack from '@mui/material/Stack'
+import Typography from '@mui/material/Typography'
+import { DataGrid } from '@mui/x-data-grid'
 import { useDispatch, useSelector } from 'react-redux'
-import {
-  constructSortFn,
-  createColumnHelper,
-  createSortedRowModel,
-  rowSortingFeature,
-  tableFeatures,
-  useTable,
-} from '@tanstack/react-table'
 import Button from '../components/Button'
 import ErrorMessage from '../components/ErrorMessage'
 import Field from '../components/Field'
 import Select from '../components/Select'
 import Spinner from '../components/Spinner'
+import StudentDetailsDialog from '../components/StudentDetailsDialog'
 import {
   selectClassOptions,
   selectFilteredStudents,
@@ -20,33 +18,15 @@ import {
   selectStudentsStatus,
 } from '../store/selectors'
 import { fetchStudents } from '../store/studentsSlice'
+import { gridLocaleText } from '../gridLocale'
+import { validateStudentFilters } from '../validation'
 
-const features = tableFeatures({
-  rowSortingFeature,
-  sortedRowModel: createSortedRowModel(),
-})
-
-const sortRu = constructSortFn({
-  resolveDataValue: (value) => (value == null ? '' : String(value)),
-  sort: (a, b) => a.localeCompare(b, 'ru', { numeric: true }),
-})
-
-const columnHelper = createColumnHelper()
-
-const columns = columnHelper.columns([
-  columnHelper.accessor('lastName', { header: 'Фамилия', sortFn: sortRu }),
-  columnHelper.accessor('firstName', { header: 'Имя', sortFn: sortRu }),
-  columnHelper.accessor('schoolClassName', {
-    header: 'Класс',
-    sortFn: sortRu,
-    cell: (info) => info.getValue() || '',
-  }),
-  columnHelper.accessor('dateOfBirth', {
-    header: 'Дата рождения',
-    sortFn: sortRu,
-    cell: (info) => info.getValue() || '',
-  }),
-])
+const columns = [
+  { field: 'lastName', headerName: 'Фамилия', flex: 1, minWidth: 140 },
+  { field: 'firstName', headerName: 'Имя', flex: 1, minWidth: 140 },
+  { field: 'schoolClassName', headerName: 'Класс', width: 120 },
+  { field: 'dateOfBirth', headerName: 'Дата рождения', width: 160 },
+]
 
 export default function StudentsPage() {
   const dispatch = useDispatch()
@@ -55,8 +35,9 @@ export default function StudentsPage() {
   const classOptions = useSelector(selectClassOptions)
   const [query, setQuery] = useState('')
   const [className, setClassName] = useState('')
-  const [sorting, setSorting] = useState([])
-  const students = useSelector((state) => selectFilteredStudents(state, query, className))
+  const [queryError, setQueryError] = useState('')
+  const [selectedStudent, setSelectedStudent] = useState(null)
+  const students = useSelector((state) => selectFilteredStudents(state, queryError ? '' : query, className))
 
   useEffect(() => {
     if (status === 'idle') {
@@ -64,98 +45,86 @@ export default function StudentsPage() {
     }
   }, [dispatch, status])
 
-  const table = useTable({
-    features,
-    columns,
-    data: students,
-    getRowId: (row) => String(row.id),
-    state: { sorting },
-    onSortingChange: setSorting,
-  })
+  function onQueryChange(event) {
+    const value = event.target.value
+    setQuery(value)
+    setQueryError(validateStudentFilters(value))
+  }
+
+  const gridRows = useMemo(() => students, [students])
 
   let tableBody
   if (status === 'failed') {
     tableBody = <ErrorMessage message={error || 'Не удалось загрузить учеников'} />
   } else if (status === 'succeeded') {
-    const rows = table.getRowModel().rows
     tableBody = (
-      <table>
-        <thead>
-          {table.getHeaderGroups().map((headerGroup) => (
-            <tr key={headerGroup.id}>
-              {headerGroup.headers.map((header) => {
-                const sorted = header.column.getIsSorted()
-                const mark = sorted === 'asc' ? ' ↑' : sorted === 'desc' ? ' ↓' : ''
-                return (
-                  <th
-                    key={header.id}
-                    className={header.column.getCanSort() ? 'sortable' : undefined}
-                    onClick={header.column.getToggleSortingHandler()}
-                  >
-                    {header.isPlaceholder ? null : <table.FlexRender header={header} />}
-                    {mark}
-                  </th>
-                )
-              })}
-            </tr>
-          ))}
-        </thead>
-        <tbody>
-          {rows.length === 0 ? (
-            <tr>
-              <td colSpan={columns.length}>Ничего не найдено</td>
-            </tr>
-          ) : rows.map((row) => (
-            <tr key={row.id}>
-              {row.getAllCells().map((cell) => (
-                <td key={cell.id}>
-                  <table.FlexRender cell={cell} />
-                </td>
-              ))}
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      <Paper elevation={0} sx={{ border: '1px solid rgba(31, 78, 121, 0.12)' }}>
+        <DataGrid
+          rows={gridRows}
+          columns={columns}
+          localeText={gridLocaleText}
+          autoHeight
+          disableRowSelectionOnClick
+          pageSizeOptions={[5, 10, 25]}
+          initialState={{
+            pagination: { paginationModel: { pageSize: 10, page: 0 } },
+            sorting: { sortModel: [{ field: 'lastName', sort: 'asc' }] },
+          }}
+          onRowClick={(params) => setSelectedStudent(params.row)}
+          sx={{ cursor: 'pointer' }}
+        />
+      </Paper>
     )
   } else {
-    tableBody = (
-      <div className="spinner-wrap">
-        <Spinner size="page" />
-      </div>
-    )
+    tableBody = <Spinner size="page" />
   }
 
   return (
     <>
-      <h1>Ученики</h1>
-      <form className="form" onSubmit={(event) => event.preventDefault()}>
-        <Field
-          label="Поиск"
-          name="query"
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-        />
-        <Select
-          label="Класс"
-          name="className"
-          value={className}
-          onChange={(event) => setClassName(event.target.value)}
-          options={classOptions}
-        />
-        <Button
-          onClick={() => {
-            setQuery('')
-            setClassName('')
-          }}
-          disabled={query === '' && className === ''}
-        >
-          Сбросить
-        </Button>
-        <Button onClick={() => dispatch(fetchStudents())} disabled={status === 'loading'}>
-          Обновить
-        </Button>
-      </form>
+      <Typography variant="h1" sx={{ mb: 2 }}>Ученики</Typography>
+      <Paper
+        component="form"
+        elevation={0}
+        onSubmit={(event) => event.preventDefault()}
+        sx={{ p: 2, mb: 2, border: '1px solid rgba(31, 78, 121, 0.12)' }}
+      >
+        <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} sx={{ alignItems: { md: 'flex-start' } }}>
+          <Box sx={{ flex: 1, minWidth: 180 }}>
+            <Field
+              label="Поиск"
+              name="query"
+              value={query}
+              onChange={onQueryChange}
+              error={queryError}
+            />
+          </Box>
+          <Box sx={{ minWidth: 180 }}>
+            <Select
+              label="Класс"
+              name="className"
+              value={className}
+              onChange={(event) => setClassName(event.target.value)}
+              options={classOptions}
+            />
+          </Box>
+          <Button
+            variant="outlined"
+            onClick={() => {
+              setQuery('')
+              setClassName('')
+              setQueryError('')
+            }}
+            disabled={query === '' && className === ''}
+          >
+            Сбросить
+          </Button>
+          <Button onClick={() => dispatch(fetchStudents())} disabled={status === 'loading'}>
+            Обновить
+          </Button>
+        </Stack>
+      </Paper>
       {tableBody}
+      <StudentDetailsDialog student={selectedStudent} onClose={() => setSelectedStudent(null)} />
     </>
   )
 }

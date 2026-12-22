@@ -36,6 +36,12 @@ export function register(username, password) {
   if (!name || !password) {
     return 'Заполните логин и пароль'
   }
+  if (name.length < 3) {
+    return 'Логин должен быть не короче 3 символов'
+  }
+  if (password.length < 6) {
+    return 'Пароль должен быть не короче 6 символов'
+  }
   if (name === MOCK_CREDENTIALS.username || readUsers().some((user) => user.username === name)) {
     return 'Такой логин уже есть'
   }

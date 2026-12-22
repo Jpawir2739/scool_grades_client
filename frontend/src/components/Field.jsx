@@ -1,22 +1,31 @@
+import TextField from '@mui/material/TextField'
+
 export default function Field({
   label,
   name,
   value,
   onChange,
   type = 'text',
-  className,
   autoComplete,
+  error,
+  helperText,
+  multiline = false,
+  minRows,
+  inputProps,
 }) {
   return (
-    <label className={className}>
-      {label}
-      <input
-        type={type}
-        name={name}
-        value={value}
-        onChange={onChange}
-        autoComplete={autoComplete}
-      />
-    </label>
+    <TextField
+      label={label}
+      name={name}
+      value={value}
+      onChange={onChange}
+      type={type}
+      autoComplete={autoComplete}
+      error={Boolean(error)}
+      helperText={error || helperText}
+      multiline={multiline}
+      minRows={minRows}
+      slotProps={inputProps ? { htmlInput: inputProps } : undefined}
+    />
   )
 }

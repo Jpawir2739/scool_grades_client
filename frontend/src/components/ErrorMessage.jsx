@@ -1,10 +1,12 @@
+import Alert from '@mui/material/Alert'
+
 export default function ErrorMessage({ message }) {
   if (!message) {
     return null
   }
   return (
-    <p className="error" role="alert">
+    <Alert severity="error" sx={{ mb: 2 }}>
       {message}
-    </p>
+    </Alert>
   )
 }
